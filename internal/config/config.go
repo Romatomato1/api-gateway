@@ -48,11 +48,12 @@ type HealthCheck struct {
 	HealthyThreshold   int      `yaml:"healthy_threshold"`
 }
 
-// RateLimit is per-client (identified by remote IP, or an API key header if
-// configured), enforced independently for each route.
+// RateLimit is per-client (identified by remote IP, or by the value of
+// APIKeyHeader if set), enforced independently for each route.
 type RateLimit struct {
 	RequestsPerSecond float64 `yaml:"requests_per_second"`
 	Burst             int     `yaml:"burst"`
+	APIKeyHeader      string  `yaml:"api_key_header"`
 }
 
 // CircuitBreaker settings are applied independently to each backend in the

@@ -1,0 +1,66 @@
+name: api-gateway
+
+services:
+  backend-1:
+    build:
+      context: .
+      dockerfile: cmd/mock-backend/Dockerfile
+    environment:
+      BACKEND_NAME: backend-1
+      BACKEND_ADDR: ":8081"
+    ports:
+      - "8091:8081"
+
+  backend-2:
+    build:
+      context: .
+      dockerfile: cmd/mock-backend/Dockerfile
+    environment:
+      BACKEND_NAME: backend-2
+      BACKEND_ADDR: ":8081"
+    ports:
+      - "8092:8081"
+
+  backend-3:
+    build:
+      context: .
+      dockerfile: cmd/mock-backend/Dockerfile
+    environment:
+      BACKEND_NAME: backend-3
+      BACKEND_ADDR: ":8081"
+    ports:
+      - "8093:8081"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+      - "9091:9090"
+    depends_on:
+      - backend-1
+      - backend-2
+      - backend-3
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+    depends_on:
+      - gateway
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning
+    depends_on:
+      - prometheus
