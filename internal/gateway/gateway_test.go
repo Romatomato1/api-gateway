@@ -47,6 +47,33 @@ func TestGateway_RoutesToMatchingPrefix(t *testing.T) {
 	}
 }
 
+func TestGateway_HealthzAlwaysReturnsOK(t *testing.T) {
+	backend := backendServer(t, "up")
+	cfg := &config.Config{Routes: []config.Route{
+		{
+			Name:       "orders",
+			PathPrefix: "/api/orders",
+			Backends:   []string{backend.URL},
+			RateLimit:  &config.RateLimit{RequestsPerSecond: 1, Burst: 1},
+		},
+	}}
+	gw, err := New(cfg, newTestMetrics())
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	for _, b := range gw.routes[0].pool.Backends() {
+		b.SetHealthy(false)
+	}
+
+	for i := 0; i < 3; i++ {
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("call %d: status = %d, want %d", i, rec.Code, http.StatusOK)
+		}
+	}
+}
+
 func TestGateway_ReturnsNotFoundForUnmatchedPath(t *testing.T) {
 	orders := backendServer(t, "orders-backend")
 	cfg := &config.Config{Routes: []config.Route{
@@ -199,6 +226,44 @@ func TestGateway_CircuitBreakerSkipsBackendAfterFailures(t *testing.T) {
 	}
 	if breaker.State().String() != "open" {
 		t.Fatalf("failing backend breaker state = %v, want open", breaker.State())
+	}
+}
+
+func TestGateway_StatusReportsHealthAndBreakerState(t *testing.T) {
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(failing.Close)
+
+	cfg := &config.Config{Routes: []config.Route{
+		{
+			Name:       "orders",
+			PathPrefix: "/api/orders",
+			Backends:   []string{failing.URL},
+			CircuitBreaker: &config.CircuitBreaker{
+				FailureThreshold:    1,
+				OpenDuration:        config.Duration{Duration: time.Hour},
+				HalfOpenMaxRequests: 1,
+			},
+		},
+	}}
+	gw, err := New(cfg, newTestMetrics())
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+
+	gw.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/orders", nil))
+
+	statuses := gw.Status()
+	if len(statuses) != 1 || len(statuses[0].Backends) != 1 {
+		t.Fatalf("Status() = %+v, want one route with one backend", statuses)
+	}
+	backend := statuses[0].Backends[0]
+	if !backend.Healthy {
+		t.Errorf("backend.Healthy = false, want true (health checker hasn't run yet)")
+	}
+	if backend.CircuitBreakerState != "open" {
+		t.Errorf("backend.CircuitBreakerState = %q, want %q", backend.CircuitBreakerState, "open")
 	}
 }
 

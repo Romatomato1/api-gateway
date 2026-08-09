@@ -129,10 +129,22 @@ func newReverseProxy(target *url.URL) *httputil.ReverseProxy {
 	}
 }
 
-// ServeHTTP matches the request to a route, applies that route's rate
-// limit, then tries backends from the route's pool (skipping any whose
-// circuit breaker is open) until one accepts the request or none remain.
+// selfHealthzPath is the gateway's own liveness endpoint, distinct from any
+// route's backend health_check.path: it reports whether the gateway process
+// itself is up, unaffected by rate limits or backend state, so a hosting
+// platform's health probe never gets caught by a route's rate limiter.
+const selfHealthzPath = "/healthz"
+
+// ServeHTTP answers its own liveness check at selfHealthzPath, otherwise
+// matches the request to a route, applies that route's rate limit, then
+// tries backends from the route's pool (skipping any whose circuit breaker
+// is open) until one accepts the request or none remain.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == selfHealthzPath {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
 	route := g.match(r.URL.Path)
 	if route == nil {
 		http.NotFound(w, r)
@@ -270,4 +282,38 @@ func (g *Gateway) reportMetrics() {
 			}
 		}
 	}
+}
+
+// BackendStatus is a point-in-time snapshot of one backend's health and
+// circuit breaker state, for introspection (e.g. a status endpoint or demo
+// UI) without scraping /metrics.
+type BackendStatus struct {
+	Address             string `json:"address"`
+	Healthy             bool   `json:"healthy"`
+	CircuitBreakerState string `json:"circuit_breaker_state,omitempty"`
+}
+
+// RouteStatus is a snapshot of one route's backends.
+type RouteStatus struct {
+	Name     string          `json:"name"`
+	Backends []BackendStatus `json:"backends"`
+}
+
+// Status returns a snapshot of every route's backends: current health (as
+// last observed by the health checker) and circuit breaker state (if the
+// route has one configured).
+func (g *Gateway) Status() []RouteStatus {
+	statuses := make([]RouteStatus, 0, len(g.routes))
+	for _, route := range g.routes {
+		rs := RouteStatus{Name: route.cfg.Name}
+		for _, backend := range route.pool.Backends() {
+			bs := BackendStatus{Address: backend.Address, Healthy: backend.Healthy()}
+			if breaker, ok := route.breakers[backend.Address]; ok {
+				bs.CircuitBreakerState = breaker.State().String()
+			}
+			rs.Backends = append(rs.Backends, bs)
+		}
+		statuses = append(statuses, rs)
+	}
+	return statuses
 }

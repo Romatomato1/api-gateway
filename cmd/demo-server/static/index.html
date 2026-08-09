@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>api-gateway — live demo</title>
+<style>
+  :root {
+    --bg: #0d0d12;
+    --panel: #16161d;
+    --border: #2a2a35;
+    --text: #e8e8ee;
+    --muted: #9494a3;
+    --accent: #7c6cf0;
+    --green: #4caf7d;
+    --red: #e0616b;
+    --yellow: #d9b04c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    padding: 2rem 1.25rem 4rem;
+  }
+  main { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin-bottom: 0.25rem; }
+  .sub { color: var(--muted); margin-bottom: 1.75rem; line-height: 1.5; }
+  .sub a { color: var(--accent); }
+  section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1.25rem;
+  }
+  h2 { font-size: 1rem; margin: 0 0 1rem; color: var(--text); }
+  .backends { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
+  .backend-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.85rem;
+  }
+  .backend-name { font-weight: 600; margin-bottom: 0.5rem; }
+  .badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    margin-right: 0.35rem;
+    margin-bottom: 0.5rem;
+  }
+  .badge.healthy { background: rgba(76,175,125,0.15); color: var(--green); }
+  .badge.down { background: rgba(224,97,107,0.15); color: var(--red); }
+  .badge.closed { background: rgba(76,175,125,0.15); color: var(--green); }
+  .badge.open { background: rgba(224,97,107,0.15); color: var(--red); }
+  .badge.half-open { background: rgba(217,176,76,0.15); color: var(--yellow); }
+  select, button {
+    background: #1e1e28;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.4rem 0.6rem;
+    font-size: 0.85rem;
+  }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:hover { filter: brightness(1.1); }
+  .row { display: flex; gap: 0.5rem; align-items: center; }
+  .actions { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  #log {
+    background: #0a0a0e;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.75rem;
+    height: 220px;
+    overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8rem;
+    line-height: 1.6;
+  }
+  .log-line.ok { color: var(--green); }
+  .log-line.warn { color: var(--yellow); }
+  .log-line.err { color: var(--red); }
+  footer { color: var(--muted); font-size: 0.8rem; text-align: center; margin-top: 2rem; }
+  footer a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>api-gateway — live demo</h1>
+  <p class="sub">
+    A reverse proxy in front of three backend replicas, with round-robin load balancing,
+    active health checks, per-client rate limiting, and a circuit breaker per backend — all
+    hand-written in Go, no proxy framework. Flip a backend's mode below, then send traffic and
+    watch the gateway route around it.
+    <br />
+    <a href="https://github.com/Romatomato1/api-gateway" target="_blank" rel="noopener">Source on GitHub</a>
+  </p>
+
+  <section>
+    <h2>Backends</h2>
+    <div class="backends" id="backends">Loading…</div>
+  </section>
+
+  <section>
+    <h2>Send traffic to /api/orders</h2>
+    <div class="actions">
+      <button id="send1">Send 1 request</button>
+      <button id="send15" class="primary">Send burst of 15 (trips rate limit)</button>
+      <button id="clearLog">Clear log</button>
+    </div>
+    <div id="log"></div>
+  </section>
+
+  <footer>
+    Rate limit: 5 req/s, burst 10 · Circuit breaker: opens after 3 consecutive failures on a
+    backend, retries after 10s · Health check: every 3s
+  </footer>
+</main>
+
+<script>
+const backendNames = ["backend-1", "backend-2", "backend-3"];
+const log = document.getElementById("log");
+
+function logLine(text, cls) {
+  const el = document.createElement("div");
+  el.className = "log-line " + (cls || "");
+  el.textContent = text;
+  log.prepend(el);
+  while (log.childNodes.length > 200) log.removeChild(log.lastChild);
+}
+
+function renderBackends(statuses) {
+  const container = document.getElementById("backends");
+  container.innerHTML = "";
+  const route = statuses[0];
+  if (!route) { container.textContent = "No routes configured."; return; }
+
+  route.backends.forEach((b, i) => {
+    const name = backendNames[i] || b.address;
+    const card = document.createElement("div");
+    card.className = "backend-card";
+
+    const healthBadge = b.healthy ? "healthy" : "down";
+    const breakerState = (b.circuit_breaker_state || "closed").replace(" ", "-");
+
+    card.innerHTML = `
+      <div class="backend-name">${name}</div>
+      <span class="badge ${healthBadge}">${b.healthy ? "healthy" : "down"}</span>
+      <span class="badge ${breakerState}">breaker: ${b.circuit_breaker_state || "closed"}</span>
+      <div class="row" style="margin-top:0.5rem">
+        <select data-name="${name}">
+          <option value="healthy">healthy</option>
+          <option value="down">down (fails health check)</option>
+          <option value="failing">failing (500s every request)</option>
+          <option value="slow">slow (3s latency)</option>
+        </select>
+        <button data-name="${name}" class="setMode">Set</button>
+      </div>
+    `;
+    container.appendChild(card);
+  });
+
+  container.querySelectorAll(".setMode").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const name = btn.dataset.name;
+      const select = container.querySelector(`select[data-name="${name}"]`);
+      const mode = select.value;
+      const res = await fetch("/demo/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ backend: name, mode }),
+      });
+      logLine(`${name} -> mode set to "${mode}"`, "warn");
+      if (!res.ok) logLine(`  (request failed: ${res.status})`, "err");
+    });
+  });
+}
+
+async function refreshStatus() {
+  try {
+    const res = await fetch("/demo/status");
+    const statuses = await res.json();
+    renderBackends(statuses);
+  } catch (e) {
+    document.getElementById("backends").textContent = "Failed to load status.";
+  }
+}
+
+async function sendRequest() {
+  const start = performance.now();
+  try {
+    const res = await fetch("/api/orders");
+    const ms = Math.round(performance.now() - start);
+    if (res.status === 200) {
+      const body = await res.json();
+      logLine(`200 OK  ${body.backend}  (${ms}ms)`, "ok");
+    } else if (res.status === 429) {
+      logLine(`429 Too Many Requests  (${ms}ms)`, "warn");
+    } else {
+      logLine(`${res.status} ${res.statusText}  (${ms}ms)`, "err");
+    }
+  } catch (e) {
+    logLine(`request failed: ${e}`, "err");
+  }
+}
+
+document.getElementById("send1").addEventListener("click", sendRequest);
+document.getElementById("send15").addEventListener("click", async () => {
+  for (let i = 0; i < 15; i++) {
+    await sendRequest();
+    await new Promise((r) => setTimeout(r, 80));
+  }
+});
+document.getElementById("clearLog").addEventListener("click", () => { log.innerHTML = ""; });
+
+refreshStatus();
+setInterval(refreshStatus, 2000);
+</script>
+</body>
+</html>

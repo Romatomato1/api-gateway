@@ -7,6 +7,10 @@ gateway framework): round-robin load balancing, active health checking, per-clie
 rate limiting, and per-backend circuit breaking, all wired to Prometheus metrics and
 a Grafana dashboard.
 
+**[Try the live demo](https://api-gateway-demo.onrender.com/demo/)** — flip a backend to
+"failing" or "down" and watch the gateway route around it in real time. (Free-tier hosting:
+the first request after idling a while takes a few seconds to wake up.)
+
 ![Grafana dashboard showing request rate, latency, backend health, and circuit breaker state](screenshots/grafana-dashboard.jpg)
 
 ## Why
@@ -69,8 +73,10 @@ been failing?" and reacts immediately, without waiting for the next probe.
 | `internal/ratelimit` | Per-client token-bucket rate limiting (`golang.org/x/time/rate`) with stale-entry cleanup. |
 | `internal/circuitbreaker` | Closed / Open / Half-Open state machine, one instance per backend. |
 | `internal/metrics` | Prometheus collectors for request counts, latency, backend health, circuit breaker state, and rate-limit rejections. |
-| `internal/gateway` | Wires the above into an `http.Handler`: routing, then rate limit, then load-balance + circuit-break, then reverse proxy. |
-| `cmd/mock-backend` | A small HTTP server used only for the demo stack — its behavior (healthy / down / failing / slow) can be flipped at runtime via `/admin/mode` to show health checking and circuit breaking without restarting anything. |
+| `internal/gateway` | Wires the above into an `http.Handler`: routing, then rate limit, then load-balance + circuit-break, then reverse proxy. Also exposes `Status()`, a JSON-friendly snapshot of each backend's health and circuit breaker state. |
+| `internal/mockbackend` | The demo backend's HTTP handler — behavior (healthy / down / failing / slow) can be flipped at runtime via `/admin/mode` to show health checking and circuit breaking without restarting anything. |
+| `cmd/mock-backend` | Runs one `mockbackend` instance as its own process — one container per replica in the docker-compose stack. |
+| `cmd/demo-server` | Runs the gateway plus three in-process `mockbackend` instances in a single binary, for hosting on a single free-tier web service. See [The hosted demo](#the-hosted-demo). |
 
 Every package above has its own unit tests; `internal/gateway`'s tests spin up real
 `httptest` backends and exercise the full request path (routing, load balancing,
@@ -108,6 +114,20 @@ routes:
 
 `rate_limit` and `circuit_breaker` are optional per route; omit either to disable it
 for that route. `health_check` always applies, with defaults if omitted.
+
+## The hosted demo
+
+The live demo linked above runs `cmd/demo-server`, a variant packaged for single-instance
+free-tier hosting: it bundles the gateway and all three backends into one process
+(backends listen on localhost, unreachable from outside), since most free hosting tiers
+forward only one public port per service and don't offer private networking between
+separate services. It serves the same `internal/gateway` used everywhere else, plus a
+small static page + JSON admin API (`cmd/demo-server/static`, mounted at `/demo`) so a
+backend's mode can be flipped from the browser instead of curl.
+
+It's deployed on [Render](https://render.com) from [`render.yaml`](render.yaml) (a
+Render "Blueprint"): connect the repo, Render builds `cmd/demo-server/Dockerfile` and
+redeploys on every push to `main`.
 
 ## Running the demo stack
 
