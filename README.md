@@ -7,9 +7,9 @@ gateway framework): round-robin load balancing, active health checking, per-clie
 rate limiting, and per-backend circuit breaking, all wired to Prometheus metrics and
 a Grafana dashboard.
 
-**[Try the live demo](https://api-gateway-demo.onrender.com/demo/)** — flip a backend to
+**[Try the live demo](https://api-gateway-demo-gsy2.onrender.com/demo/)** — flip a backend to
 "failing" or "down" and watch the gateway route around it in real time. (Free-tier hosting:
-the first request after idling a while takes a few seconds to wake up.)
+if it's been idle, the first request can take up to a minute to wake it back up.)
 
 ![Grafana dashboard showing request rate, latency, backend health, and circuit breaker state](screenshots/grafana-dashboard.jpg)
 
