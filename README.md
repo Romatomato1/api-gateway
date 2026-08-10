@@ -61,7 +61,10 @@ flowchart LR
 Health checking and circuit breaking are deliberately separate mechanisms: the
 health checker asks "can I reach `/healthz`?" on a timer, independent of real
 traffic; the circuit breaker asks "have recent *actual requests* to this backend
-been failing?" and reacts immediately, without waiting for the next probe.
+been failing?" and reacts immediately, without waiting for the next probe. See
+[docs/circuit-breakers-vs-health-checks.md](docs/circuit-breakers-vs-health-checks.md)
+for the full reasoning, including the failure cases each one catches that the other
+misses, and why half-open needs a concurrency limit rather than a single trial request.
 
 ## Packages
 
