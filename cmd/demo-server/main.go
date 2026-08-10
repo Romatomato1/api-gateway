@@ -68,6 +68,12 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metrics.Handler())
 	mux.Handle("/demo/", http.StripPrefix("/demo", demoHandler(gw, backendModes)))
+	// The gateway itself has no route for "/" (only /api, /healthz, /metrics,
+	// /demo), so the bare hosting URL — the first thing anyone visiting the
+	// live demo naturally tries — would otherwise 404. Send it to /demo/.
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/demo/", http.StatusFound)
+	})
 	mux.Handle("/", gw)
 
 	server := &http.Server{Addr: cfg.ListenAddr, Handler: mux}
